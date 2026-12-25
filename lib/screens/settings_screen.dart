@@ -637,7 +637,22 @@ class _UpdateTile extends ConsumerWidget {
         );
       case UpdateStatus.readyToInstall:
         return ElevatedButton(
-          onPressed: () => ref.read(updateProvider.notifier).installUpdate(),
+          onPressed: () async {
+            final ok =
+                await ref.read(updateProvider.notifier).installUpdate();
+            if (!ok && context.mounted) {
+              // The installer opened the "install unknown apps" settings page
+              // when that permission was off; tell the user what to do next.
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Allow "install unknown apps" for romgi switch, then tap '
+                    'Install again.',
+                  ),
+                ),
+              );
+            }
+          },
           child: const Text('Install'),
         );
       case UpdateStatus.error:

@@ -32,6 +32,9 @@ class MainActivity : FlutterActivity() {
 
         vpnMonitor = VpnMonitor(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, INSTALL_CHANNEL)
+            .setMethodCallHandler(UpdateInstaller(applicationContext))
+
         val nszConverter = NszConverter(applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NSZ_CHANNEL)
             .setMethodCallHandler(nszConverter)
@@ -98,6 +101,7 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val OPEN_CHANNEL = "com.caprado.romgi/open"
         private const val NSZ_CHANNEL = "com.caprado.romgi/nsz"
+        private const val INSTALL_CHANNEL = "com.caprado.romgi/install"
         private const val NSZ_PROGRESS_CHANNEL = "com.caprado.romgi/nsz_progress"
     }
 }

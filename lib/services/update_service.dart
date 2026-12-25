@@ -1,4 +1,5 @@
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
@@ -154,12 +155,51 @@ class UpdateService {
     }
   }
 
+  static const MethodChannel _installChannel = MethodChannel(
+    'com.caprado.romgi/install',
+  );
+
+  /// Whether the OS allows this app to install packages ("install unknown
+  /// apps"). Always true before Android 8.
+  Future<bool> canInstallPackages() async {
+    try {
+      return await _installChannel.invokeMethod<bool>('canInstall') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Sends the user to this app's "install unknown apps" settings page.
+  Future<bool> openInstallSettings() async {
+    try {
+      return await _installChannel.invokeMethod<bool>('openInstallSettings') ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Hands the downloaded APK to the package installer. Returns false when the
+  /// OS refused (usually the "install unknown apps" permission is still off —
+  /// the settings page is opened in that case).
   Future<bool> installApk(String apkPath) async {
     try {
-      final result = await OpenFilex.open(apkPath);
-
-      return result.type == ResultType.done;
-    } catch (error) {
+      final ok = await _installChannel.invokeMethod<bool>('installApk', {
+        'path': apkPath,
+      });
+      if (ok == true) return true;
+      // Native side already opened the settings page when the permission was
+      // missing; falling through to open_filex would just fail again.
+      return false;
+    } on MissingPluginException {
+      // Non-Android / tests: fall back to the generic open-with flow.
+      try {
+        final result = await OpenFilex.open(apkPath);
+        return result.type == ResultType.done;
+      } catch (_) {
+        return false;
+      }
+    } catch (_) {
       return false;
     }
   }

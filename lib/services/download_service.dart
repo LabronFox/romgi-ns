@@ -967,6 +967,7 @@ class DownloadService {
     var current = (_activeTasks[task.id] ?? task).copyWith(
       status: DownloadStatus.extracting,
       progress: 0.0,
+      decompressing: true,
     );
     if (tracked) _activeTasks[task.id] = current;
     _downloadController.add(current);
@@ -1015,6 +1016,7 @@ class DownloadService {
       updatedTask = updatedTask.copyWith(
         status: DownloadStatus.completed,
         progress: 1.0,
+        decompressing: false,
         filePath: finalPath,
         completedAt: DateTime.now(),
       );
@@ -1323,6 +1325,7 @@ class DownloadService {
     final completed = task.copyWith(
       status: DownloadStatus.completed,
       progress: 1.0,
+      decompressing: false,
       downloadedBytes: file.length,
       totalBytes: file.length,
       filePath: finalPath,

@@ -284,6 +284,8 @@ void main() {
       () async {
     torrentFileOnDisk('Game.nsz', 32);
     final task = _task('t1', _torrentLink('Game.nsz', size: 32));
+    final seen = <DownloadTask>[];
+    final sub = service.downloadStream.listen(seen.add);
 
     final resultFuture = start(task);
     await waitFor(() => torrents.added.isNotEmpty);
@@ -303,6 +305,14 @@ void main() {
     expect(File(result.filePath!).existsSync(), isTrue);
     expect(File(p.join(platformDir.path, 'Game.nsz')).existsSync(), isFalse);
     expect(nsz.calls, hasLength(1));
+    await sub.cancel();
+
+    // The UI gets a dedicated "decompressing" state while the NSZ converts.
+    final converting =
+        seen.where((t) => t.decompressing && t.status == DownloadStatus.extracting);
+    expect(converting, isNotEmpty);
+    expect(converting.first.statusText, 'Decompressing NSZ...');
+    expect(result.decompressing, isFalse);
   });
 
   test('keeps the .nsz untouched when the setting is off', () async {

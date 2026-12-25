@@ -205,7 +205,12 @@ class _CurrentDownloadTile extends ConsumerWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
-                value: task.fetchingMetadata || task.status == DownloadStatus.extracting
+                // Indeterminate only while we have no percentage to show: torrent
+                // metadata, or archive extraction. NSZ decompression reports a
+                // real 0-100 progress, so it stays determinate.
+                value: task.fetchingMetadata ||
+                        (task.status == DownloadStatus.extracting &&
+                            !task.decompressing)
                     ? null
                     : task.progress,
                 minHeight: 8,
@@ -221,7 +226,9 @@ class _CurrentDownloadTile extends ConsumerWidget {
                           ? '${task.peers} peer${task.peers == 1 ? '' : 's'} connected'
                           : 'Contacting trackers…'
                       : task.status == DownloadStatus.extracting
-                          ? 'Extracting…'
+                          ? (task.decompressing
+                              ? 'Decompressing NSZ → NSP…'
+                              : 'Extracting…')
                           : task.progressText,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
@@ -239,7 +246,8 @@ class _CurrentDownloadTile extends ConsumerWidget {
                       const SizedBox(width: 8),
                     ],
                     if (!task.fetchingMetadata &&
-                        task.status != DownloadStatus.extracting)
+                        (task.status != DownloadStatus.extracting ||
+                            task.decompressing))
                       Text(
                         '${(task.progress * 100).toStringAsFixed(1)}%',
                         style: Theme.of(context).textTheme.bodySmall,

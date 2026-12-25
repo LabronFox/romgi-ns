@@ -43,6 +43,8 @@ class DownloadTask {
   final int seeds;
   final bool fetchingMetadata;
   final bool resolvingDebrid;
+  // Converting a downloaded .nsz into .nsp on the device (fork addition).
+  final bool decompressing;
 
   const DownloadTask({
     required this.id,
@@ -71,6 +73,7 @@ class DownloadTask {
     this.seeds = -1,
     this.fetchingMetadata = false,
     this.resolvingDebrid = false,
+    this.decompressing = false,
   });
 
   DownloadTask copyWith({
@@ -94,6 +97,7 @@ class DownloadTask {
     int? seeds,
     bool? fetchingMetadata,
     bool? resolvingDebrid,
+    bool? decompressing,
   }) {
     return DownloadTask(
       id: id,
@@ -122,6 +126,7 @@ class DownloadTask {
       seeds: seeds ?? this.seeds,
       fetchingMetadata: fetchingMetadata ?? this.fetchingMetadata,
       resolvingDebrid: resolvingDebrid ?? this.resolvingDebrid,
+      decompressing: decompressing ?? this.decompressing,
     );
   }
 
@@ -223,7 +228,7 @@ class DownloadTask {
       case DownloadStatus.paused:
         return 'Paused';
       case DownloadStatus.extracting:
-        return 'Extracting...';
+        return decompressing ? 'Decompressing NSZ...' : 'Extracting...';
       case DownloadStatus.completed:
         return 'Completed';
       case DownloadStatus.failed:

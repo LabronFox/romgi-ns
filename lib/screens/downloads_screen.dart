@@ -205,12 +205,12 @@ class _CurrentDownloadTile extends ConsumerWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
-                // Indeterminate only while we have no percentage to show: torrent
-                // metadata, or archive extraction. NSZ decompression reports a
-                // real 0-100 progress, so it stays determinate.
+                // Indeterminate only while there is no percentage yet: torrent
+                // metadata, or the first moments of extraction. Extraction and
+                // NSZ decompression both report real progress (and MB/s).
                 value: task.fetchingMetadata ||
                         (task.status == DownloadStatus.extracting &&
-                            !task.decompressing)
+                            task.progress <= 0)
                     ? null
                     : task.progress,
                 minHeight: 8,
@@ -228,15 +228,16 @@ class _CurrentDownloadTile extends ConsumerWidget {
                       : task.status == DownloadStatus.extracting
                           ? (task.decompressing
                               ? 'Decompressing NSZ → NSP…'
-                              : 'Extracting…')
+                              : task.progress > 0
+                                  ? 'Extracting… ${task.progressText}'
+                                  : 'Extracting…')
                           : task.progressText,
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (task.speedText.isNotEmpty &&
-                        task.status != DownloadStatus.extracting) ...[
+                    if (task.speedText.isNotEmpty) ...[
                       Text(
                         task.speedText,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -247,7 +248,7 @@ class _CurrentDownloadTile extends ConsumerWidget {
                     ],
                     if (!task.fetchingMetadata &&
                         (task.status != DownloadStatus.extracting ||
-                            task.decompressing))
+                            task.progress > 0))
                       Text(
                         '${(task.progress * 100).toStringAsFixed(1)}%',
                         style: Theme.of(context).textTheme.bodySmall,

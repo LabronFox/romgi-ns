@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/models.dart';
+import '../seven_zip/seven_zip_api.g.dart' show ExtractionProgress;
 import '../torrent/torrent_api.g.dart';
 import 'database_service.dart';
 import 'debrid_service.dart';
@@ -1004,7 +1005,11 @@ class DownloadService {
       await _updateNotifications();
 
       try {
-        finalPath = await _extractArchive(downloadPath, task.platform);
+        finalPath = await _extractArchive(
+          downloadPath,
+          task.platform,
+          task: updatedTask,
+        );
         await File(downloadPath).delete();
       } catch (_) {
         // Keep the archive so a retry can re-extract without re-downloading.
@@ -1308,7 +1313,7 @@ class DownloadService {
       await _db.updateDownload(extracting);
 
       try {
-        finalPath = await _extractArchive(dest, task.platform);
+        finalPath = await _extractArchive(dest, task.platform, task: task);
         await File(dest).delete();
       } catch (_) {
         await _failTorrentTask(
@@ -1659,14 +1664,65 @@ class DownloadService {
     return lower.endsWith('.zip') || lower.endsWith('.7z');
   }
 
-  Future<String> _extractArchive(String archivePath, String platform) async {
+  Future<String> _extractArchive(
+    String archivePath,
+    String platform, {
+    DownloadTask? task,
+  }) async {
     final platformDir = await _storage.getPlatformDirectory(platform);
     final baseName = p.basenameWithoutExtension(archivePath);
     final tempDir = Directory(p.join(platformDir.path, '.extract-$baseName'));
     if (await tempDir.exists()) await tempDir.delete(recursive: true);
     await tempDir.create(recursive: true);
+
+    // Live extraction progress: bytes unpacked, MB total and MB/s, relayed
+    // from the native 7z bridge (which already reports 200 ms-throttled
+    // counts) into the download task so the card can show a real bar.
+    StreamSubscription<ExtractionProgress>? progressSub;
+    if (task != null) {
+      var lastBytes = 0;
+      var lastAt = DateTime.now();
+      var lastSpeed = 0;
+      var lastEmit = DateTime.fromMillisecondsSinceEpoch(0);
+      try {
+        progressSub = _sevenZip.progressStream
+            .where((ev) => ev.archivePath == archivePath)
+            .listen((ev) {
+          final now = DateTime.now();
+          final ms = now.difference(lastAt).inMilliseconds;
+          if (ms >= 250 && ev.bytesExtracted >= lastBytes) {
+            lastSpeed = ((ev.bytesExtracted - lastBytes) * 1000 / ms).round();
+            lastBytes = ev.bytesExtracted;
+            lastAt = now;
+          }
+          if (now.difference(lastEmit).inMilliseconds < 250) return;
+          lastEmit = now;
+          final total = ev.totalBytes > 0 ? ev.totalBytes : 0;
+          final progress =
+              total > 0 ? (ev.bytesExtracted / total).clamp(0.0, 1.0) : 0.0;
+          final base = _activeTasks[task.id] ?? task;
+          final updated = base.copyWith(
+            status: DownloadStatus.extracting,
+            progress: progress,
+            downloadedBytes: ev.bytesExtracted,
+            totalBytes: total,
+            bytesPerSecond: lastSpeed,
+          );
+          if (_activeTasks.containsKey(task.id)) {
+            _activeTasks[task.id] = updated;
+          }
+          _downloadController.add(updated);
+        });
+      } catch (_) {
+        // Backend without a progress stream (tests, older bridges).
+        progressSub = null;
+      }
+    }
+
     try {
       await _sevenZip.extract(archivePath, tempDir.path);
+      await progressSub?.cancel();
+      progressSub = null;
       final entries = await tempDir.list().toList();
       if (entries.isEmpty) throw Exception('Archive was empty');
       if (entries.length == 1) {
@@ -1680,6 +1736,7 @@ class DownloadService {
       await tempDir.rename(targetDir.path);
       return targetDir.path;
     } catch (_) {
+      await progressSub?.cancel();
       try {
         await tempDir.delete(recursive: true);
       } catch (_) {}

@@ -15,6 +15,7 @@ import 'package:romgi/services/rom_database_service.dart';
 import 'package:romgi/services/seven_zip_service.dart';
 import 'package:romgi/services/storage_service.dart';
 import 'package:romgi/services/torrent_service.dart';
+import 'package:romgi/seven_zip/seven_zip_api.g.dart';
 import 'package:romgi/torrent/torrent_api.g.dart';
 
 const _hash = 'aabbccddeeff00112233445566778899aabbccdd';
@@ -115,9 +116,31 @@ class RecordingTorrentService extends Fake implements TorrentService {
 }
 
 class FakeSevenZipService extends Fake implements SevenZipService {
+  final progressController = StreamController<ExtractionProgress>.broadcast();
+  bool? emitProgress;
+
   @override
-  Future<String> extract(String archivePath, String outputDir) =>
-      throw UnimplementedError();
+  Stream<ExtractionProgress> get progressStream => progressController.stream;
+
+  @override
+  Future<String> extract(String archivePath, String outputDir) async {
+    final entry = File(p.join(outputDir, 'Game.nsp'));
+    if (emitProgress == true) {
+      progressController.add(ExtractionProgress(
+        archivePath: archivePath,
+        bytesExtracted: 400,
+        totalBytes: 1000,
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    entry.writeAsBytesSync(List<int>.filled(16, 3));
+    progressController.add(ExtractionProgress(
+      archivePath: archivePath,
+      bytesExtracted: 1000,
+      totalBytes: 1000,
+    ));
+    return entry.path;
+  }
 }
 
 class FakeNszService extends Fake implements NszService {
@@ -195,6 +218,7 @@ void main() {
   late FakeDatabaseService db;
   late RecordingTorrentService torrents;
   late FakeNszService nsz;
+  late FakeSevenZipService sevenZip;
   late DownloadService service;
 
   setUp(() {
@@ -205,6 +229,7 @@ void main() {
     db = FakeDatabaseService();
     torrents = RecordingTorrentService();
     nsz = FakeNszService();
+    sevenZip = FakeSevenZipService();
 
     service = DownloadService(
       db: db,
@@ -213,7 +238,7 @@ void main() {
       notifications: FakeNotificationService(),
       adapters: HostAdapterRegistry(),
       torrents: torrents,
-      sevenZip: FakeSevenZipService(),
+      sevenZip: sevenZip,
       nsz: nsz,
       dio: Dio(BaseOptions(baseUrl: 'https://host')),
     );
@@ -359,6 +384,53 @@ void main() {
     expect(result.status, DownloadStatus.completed);
     expect(result.filePath, p.join(platformDir.path, 'Game.nsz'));
     expect(File(result.filePath!).existsSync(), isTrue);
+  });
+
+  test('archive extraction reports progress and speed while extracting',
+      () async {
+    sevenZip.emitProgress = true;
+    final zipLink = DownloadLink(
+      name: 'rom',
+      type: 'Game',
+      format: 'zip',
+      url: 'https://host/Game.zip',
+      filename: 'Game.zip',
+      host: 'host',
+      size: 32,
+      sizeStr: '32 B',
+      sourceUrl: 'https://host/',
+      sourceId: 'host',
+      torrentInfohash: _hash,
+      torrentFileIndex: 0,
+      torrentFilePath: 'Game.zip',
+    );
+    torrentFileOnDisk('Game.zip', 32);
+    final task = _task('t1', zipLink);
+    final seen = <DownloadTask>[];
+    final sub = service.downloadStream.listen(seen.add);
+
+    final resultFuture = start(task);
+    await waitFor(() => torrents.added.isNotEmpty);
+    torrents.progress.add(_tProgress([
+      TorrentFile(
+        index: 0,
+        path: 'Game.zip',
+        length: 32,
+        bytesDownloaded: 32,
+        priority: 1,
+      ),
+    ]));
+    final result = await resultFuture;
+    await sub.cancel();
+
+    expect(result.status, DownloadStatus.completed);
+    expect(result.decompressing, isFalse);
+    final extracting = seen.where((t) =>
+        t.status == DownloadStatus.extracting &&
+        t.progress > 0 &&
+        t.totalBytes == 1000);
+    expect(extracting, isNotEmpty);
+    expect(extracting.first.progressText, contains('/ 0.0 MB'));
   });
 
   test('leaves plain .nsp downloads alone', () async {

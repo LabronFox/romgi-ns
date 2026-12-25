@@ -1,0 +1,92 @@
+name: romgi
+description: "Android ROM browser and downloader for emulation handhelds"
+publish_to: 'none'
+version: 1.9.1+15
+
+environment:
+  sdk: ^3.10.1
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # HTTP client with download progress support
+  dio: ^5.4.0
+
+  # Native HTTP adapter for TLS fingerprint compatibility (Cloudflare bypass)
+  native_dio_adapter: ^1.3.0
+
+  # State management
+  flutter_riverpod: ^2.4.9
+  riverpod_annotation: ^2.3.3
+
+  # Image caching for box art
+  cached_network_image: ^3.3.1
+
+  # Local database for tracking downloads
+  sqflite: ^2.3.2
+  path: ^1.9.0
+
+  # Storage paths
+  path_provider: ^2.1.2
+
+
+  # Permissions handling
+  permission_handler: ^11.3.0
+
+  # UUID generation for download tasks
+  uuid: ^4.3.3
+
+  # Local notifications
+  flutter_local_notifications: ^18.0.1
+
+  # Background/foreground service for downloads
+  flutter_foreground_task: ^8.11.0
+
+  # Persistent settings storage
+  shared_preferences: ^2.2.2
+
+  # Folder picker for download locations
+  file_picker: ^8.0.0
+
+  # URL launcher for opening links
+  url_launcher: ^6.2.5
+
+  # Secure storage for auth tokens/cookies
+  flutter_secure_storage: ^9.2.4
+
+  # WebView for OAuth/login flows
+  webview_flutter: ^4.13.1
+
+  # Disk space information
+  disk_space_plus: ^0.2.6
+
+  # Open files with external apps
+  open_filex: ^4.5.0
+
+  # Package info for version checking
+  package_info_plus: ^8.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  riverpod_generator: ^2.3.9
+  build_runner: ^2.4.8
+  flutter_launcher_icons: ^0.14.3
+  # Pigeon: type-safe Dart↔Kotlin bridge for the torrent runtime.
+  # Spec lives at pigeons/torrent_api.dart; regenerate via
+  #   dart run pigeon --input pigeons/torrent_api.dart
+  pigeon: ^22.7.0
+  # In-memory SQLite for unit-test fixtures.
+  sqflite_common_ffi: ^2.3.3
+
+# App icon configuration
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/icon/app_icon.png"
+  remove_alpha_ios: true
+
+flutter:
+  uses-material-design: true

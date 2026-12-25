@@ -1,0 +1,10 @@
+# Local pipeline leftovers, not part of the published artifacts
+cache/
+data/
+secrets/
+*.db
+*.db-journal
+__pycache__/
+*_creds.json
+scrapers/
+static/

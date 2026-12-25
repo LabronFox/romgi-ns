@@ -18,6 +18,7 @@ private const val TAG = "SevenZipService"
 
 class SevenZipServiceImpl(
     binaryMessenger: BinaryMessenger,
+    private val nativeLibDir: String? = null,
 ) : SevenZipHostApi {
 
     private val events = SevenZipEvents(binaryMessenger)
@@ -56,11 +57,114 @@ class SevenZipServiceImpl(
     }
 
     private fun doExtract(archiveFile: File, outputDir: File): String {
+        // Fast path: the bundled 7-Zip console (lib7zz.so). Apache Commons
+        // Compress stays as the fallback for anything it can't handle.
+        try {
+            val native = doExtractNative(archiveFile, outputDir)
+            if (native != null) {
+                canceledPaths.remove(archiveFile.absolutePath)
+                return native
+            }
+            Log.i(TAG, "lib7zz.so unavailable — using Commons Compress")
+        } catch (e: Exception) {
+            if (canceledPaths.contains(archiveFile.absolutePath)) throw e
+            Log.w(TAG, "lib7zz.so failed for ${archiveFile.name}; falling back to Commons Compress", e)
+            outputDir.listFiles()?.forEach { it.deleteRecursively() }
+            outputDir.mkdirs()
+        }
         val name = archiveFile.name.lowercase()
         return when {
             name.endsWith(".zip") -> doExtractZip(archiveFile, outputDir)
             else -> doExtract7z(archiveFile, outputDir)
         }
+    }
+
+    /**
+     * Extracts with `lib7zz.so` — the official 7-Zip 26.00 console built from
+     * source for aarch64-linux-android. Returns the main extracted path, or
+     * null when the binary is not bundled/executable (fallback signal).
+     */
+    private fun doExtractNative(archiveFile: File, outputDir: File): String? {
+        val libDir = nativeLibDir ?: return null
+        val bin = File(libDir, "lib7zz.so")
+        if (!bin.isFile || !bin.canExecute()) return null
+
+        outputDir.mkdirs()
+        val archivePath = archiveFile.absolutePath
+
+        // Uncompressed total straight from the archive header (no payload read).
+        val totalBytes = try {
+            val listing = runTool(bin, libDir, listOf("l", "-slt", archivePath))
+            var sum = 0L
+            for (line in listing.lines()) {
+                val t = line.trim()
+                if (t.startsWith("Size = ")) {
+                    sum += t.removePrefix("Size = ").trim().toLongOrNull() ?: 0L
+                }
+            }
+            sum
+        } catch (_: Exception) {
+            0L
+        }
+
+        val proc = ProcessBuilder(
+            bin.absolutePath, "x", "-y", "-p-", "-bsp1", "-bse1", "-bb0",
+            "-o${outputDir.absolutePath}", archivePath,
+        )
+            .directory(outputDir)
+            .redirectErrorStream(true)
+            .apply { environment()["LD_LIBRARY_PATH"] = libDir }
+            .start()
+
+        var lastEmit = 0L
+        val pctRe = Regex("(\\d{1,3})%")
+        proc.inputStream.bufferedReader().useLines { lines ->
+            for (raw in lines) {
+                if (canceledPaths.contains(archivePath)) {
+                    proc.destroy()
+                    throw Exception("Extraction canceled")
+                }
+                for (m in pctRe.findAll(raw)) {
+                    val pct = m.groupValues[1].toIntOrNull() ?: continue
+                    if (pct !in 0..100) continue
+                    val now = System.currentTimeMillis()
+                    if (now - lastEmit < 200 && pct < 100) continue
+                    lastEmit = now
+                    val done = if (totalBytes > 0) totalBytes * pct / 100 else 0L
+                    mainHandler.post {
+                        events.onProgress(
+                            ExtractionProgress(
+                                archivePath = archivePath,
+                                bytesExtracted = done,
+                                totalBytes = if (totalBytes > 0) totalBytes else -1L,
+                            )
+                        ) { }
+                    }
+                }
+            }
+        }
+        val code = proc.waitFor()
+        if (code != 0) throw Exception("7zz exited with $code")
+
+        val extracted = outputDir.walkTopDown().filter { it.isFile }.toList()
+        if (extracted.isEmpty()) throw Exception("7zz extracted nothing")
+        val result = if (extracted.size == 1) {
+            extracted.first().absolutePath
+        } else {
+            extracted.maxByOrNull { it.length() }?.absolutePath ?: outputDir.absolutePath
+        }
+        Log.i(TAG, "7zz extracted ${extracted.size} file(s) -> $result")
+        return result
+    }
+
+    private fun runTool(bin: File, libDir: String, args: List<String>): String {
+        val p = ProcessBuilder(listOf(bin.absolutePath) + args)
+            .redirectErrorStream(true)
+            .apply { environment()["LD_LIBRARY_PATH"] = libDir }
+            .start()
+        val text = p.inputStream.bufferedReader().readText()
+        p.waitFor()
+        return text
     }
 
     private fun doExtractZip(archiveFile: File, outputDir: File): String {

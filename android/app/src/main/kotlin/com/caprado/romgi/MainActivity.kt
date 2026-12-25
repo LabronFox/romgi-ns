@@ -27,6 +27,7 @@ class MainActivity : FlutterActivity() {
 
         val sevenZipService = SevenZipServiceImpl(
             flutterEngine.dartExecutor.binaryMessenger,
+            applicationContext.applicationInfo.nativeLibraryDir,
         )
         SevenZipHostApi.setUp(flutterEngine.dartExecutor.binaryMessenger, sevenZipService)
 

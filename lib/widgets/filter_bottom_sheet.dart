@@ -14,7 +14,16 @@ class FilterBottomSheet extends ConsumerStatefulWidget {
 class _FilterBottomSheetState extends ConsumerState<FilterBottomSheet> {
   late Set<String> _selectedPlatforms;
   late Set<String> _selectedRegions;
+  late Set<String> _selectedFormats;
   late bool _retroAchievementsOnly;
+
+  /// Link formats the catalog can offer (Switch + everything else).
+  static const _formatChoices = <String, String>{
+    'nsp': 'NSP (runs as-is)',
+    'xci': 'XCI (runs as-is)',
+    'nsz': 'NSZ (compressed)',
+    'nro': 'NRO (homebrew)',
+  };
 
   @override
   void initState() {
@@ -23,6 +32,7 @@ class _FilterBottomSheetState extends ConsumerState<FilterBottomSheet> {
 
     _selectedPlatforms = searchState.selectedPlatforms.toSet();
     _selectedRegions = searchState.selectedRegions.toSet();
+    _selectedFormats = searchState.selectedFormats.toSet();
     _retroAchievementsOnly = searchState.retroAchievementsOnly;
   }
 
@@ -72,6 +82,7 @@ class _FilterBottomSheetState extends ConsumerState<FilterBottomSheet> {
                         setState(() {
                           _selectedPlatforms.clear();
                           _selectedRegions.clear();
+                          _selectedFormats.clear();
                           _retroAchievementsOnly = false;
                         });
                       },
@@ -113,6 +124,42 @@ class _FilterBottomSheetState extends ConsumerState<FilterBottomSheet> {
                       ),
                       const SizedBox(height: 24),
                     ],
+
+                    // Formats section
+                    Text(
+                      'Formats',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Only show games available in these file types.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _formatChoices.entries.map((choice) {
+                        final isSelected = _selectedFormats.contains(
+                          choice.key,
+                        );
+                        return FilterChip(
+                          label: Text(choice.value),
+                          selected: isSelected,
+                          onSelected: (selected) {
+                            setState(() {
+                              if (selected) {
+                                _selectedFormats.add(choice.key);
+                              } else {
+                                _selectedFormats.remove(choice.key);
+                              }
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+
+                    const SizedBox(height: 24),
 
                     // Regions section
                     Text(
@@ -179,6 +226,7 @@ class _FilterBottomSheetState extends ConsumerState<FilterBottomSheet> {
                         ref.read(searchProvider.notifier)
                           ..setSelectedPlatforms(_selectedPlatforms.toList())
                           ..setSelectedRegions(_selectedRegions.toList())
+                          ..setSelectedFormats(_selectedFormats.toList())
                           ..setRetroAchievementsOnly(_retroAchievementsOnly)
                           ..search();
                         Navigator.pop(context);

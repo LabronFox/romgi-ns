@@ -32,6 +32,14 @@ class MainActivity : FlutterActivity() {
 
         vpnMonitor = VpnMonitor(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
 
+        val nszConverter = NszConverter(applicationContext)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NSZ_CHANNEL)
+            .setMethodCallHandler(nszConverter)
+        io.flutter.plugin.common.EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            NSZ_PROGRESS_CHANNEL,
+        ).setStreamHandler(nszConverter)
+
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, OPEN_CHANNEL)
             .setMethodCallHandler { call, result ->
                 if (call.method == "openWithChooser") {
@@ -89,5 +97,7 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val OPEN_CHANNEL = "com.caprado.romgi/open"
+        private const val NSZ_CHANNEL = "com.caprado.romgi/nsz"
+        private const val NSZ_PROGRESS_CHANNEL = "com.caprado.romgi/nsz_progress"
     }
 }

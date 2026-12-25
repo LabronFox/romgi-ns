@@ -9,6 +9,7 @@ class SearchState {
   final String query;
   final List<String> selectedPlatforms;
   final List<String> selectedRegions;
+  final List<String> selectedFormats;
   final bool retroAchievementsOnly;
   final SearchResult? result;
   final bool isLoading;
@@ -18,6 +19,7 @@ class SearchState {
     this.query = '',
     this.selectedPlatforms = const [],
     this.selectedRegions = const [],
+    this.selectedFormats = const [],
     this.retroAchievementsOnly = false,
     this.result,
     this.isLoading = false,
@@ -28,6 +30,7 @@ class SearchState {
     String? query,
     List<String>? selectedPlatforms,
     List<String>? selectedRegions,
+    List<String>? selectedFormats,
     bool? retroAchievementsOnly,
     SearchResult? result,
     bool? isLoading,
@@ -38,6 +41,7 @@ class SearchState {
       query: query ?? this.query,
       selectedPlatforms: selectedPlatforms ?? this.selectedPlatforms,
       selectedRegions: selectedRegions ?? this.selectedRegions,
+      selectedFormats: selectedFormats ?? this.selectedFormats,
       retroAchievementsOnly:
           retroAchievementsOnly ?? this.retroAchievementsOnly,
       result: result ?? this.result,
@@ -51,6 +55,7 @@ class SearchNotifier extends StateNotifier<SearchState> {
   final RomDatabaseService _db;
 
   static const _raOnlyKey = 'search_ra_only';
+  static const _formatsKey = 'search_formats';
 
   SearchNotifier(this._db) : super(const SearchState()) {
     _loadRaOnly();
@@ -58,8 +63,13 @@ class SearchNotifier extends StateNotifier<SearchState> {
 
   Future<void> _loadRaOnly() async {
     final prefs = await SharedPreferences.getInstance();
-    if (mounted && (prefs.getBool(_raOnlyKey) ?? false)) {
+    if (!mounted) return;
+    if (prefs.getBool(_raOnlyKey) ?? false) {
       state = state.copyWith(retroAchievementsOnly: true);
+    }
+    final formats = prefs.getStringList(_formatsKey);
+    if (formats != null && formats.isNotEmpty) {
+      state = state.copyWith(selectedFormats: formats);
     }
   }
 
@@ -77,6 +87,7 @@ class SearchNotifier extends StateNotifier<SearchState> {
             ? null
             : state.selectedPlatforms,
         regions: state.selectedRegions.isEmpty ? null : state.selectedRegions,
+        formats: state.selectedFormats.isEmpty ? null : state.selectedFormats,
         retroAchievementsOnly: state.retroAchievementsOnly,
         page: 1,
       );
@@ -103,6 +114,7 @@ class SearchNotifier extends StateNotifier<SearchState> {
             ? null
             : state.selectedPlatforms,
         regions: state.selectedRegions.isEmpty ? null : state.selectedRegions,
+        formats: state.selectedFormats.isEmpty ? null : state.selectedFormats,
         retroAchievementsOnly: state.retroAchievementsOnly,
         page: nextPage,
       );
@@ -131,13 +143,23 @@ class SearchNotifier extends StateNotifier<SearchState> {
     state = state.copyWith(selectedRegions: regions);
   }
 
+  void setSelectedFormats(List<String> formats) {
+    state = state.copyWith(selectedFormats: formats);
+    SharedPreferences.getInstance().then((p) => p.setStringList(_formatsKey, formats));
+  }
+
   void setRetroAchievementsOnly(bool value) {
     state = state.copyWith(retroAchievementsOnly: value);
     SharedPreferences.getInstance().then((p) => p.setBool(_raOnlyKey, value));
   }
 
   void clearFilters() {
-    state = state.copyWith(selectedPlatforms: [], selectedRegions: []);
+    state = state.copyWith(
+      selectedPlatforms: [],
+      selectedRegions: [],
+      selectedFormats: [],
+    );
+    setSelectedFormats([]);
     setRetroAchievementsOnly(false);
   }
 
@@ -145,6 +167,7 @@ class SearchNotifier extends StateNotifier<SearchState> {
     state = SearchState(
       selectedPlatforms: state.selectedPlatforms,
       selectedRegions: state.selectedRegions,
+      selectedFormats: state.selectedFormats,
       retroAchievementsOnly: state.retroAchievementsOnly,
     );
   }

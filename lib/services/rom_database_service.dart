@@ -340,6 +340,7 @@ class RomDatabaseService {
     String? query,
     List<String>? platforms,
     List<String>? regions,
+    List<String>? formats,
     bool retroAchievementsOnly = false,
     int page = 1,
     int maxResults = 100,
@@ -379,6 +380,17 @@ class RomDatabaseService {
         final placeholders = regions.map((_) => '?').join(',');
         allConditions.add('re.region IN ($placeholders)');
         params.addAll(regions);
+      }
+
+      if (formats != null && formats.isNotEmpty) {
+        // Keep only entries that offer at least one link in these formats
+        // (e.g. nsp/xci = runs in an emulator as-is, nsz = compressed).
+        final placeholders = formats.map((_) => '?').join(',');
+        allConditions.add(
+          'EXISTS (SELECT 1 FROM links l WHERE l.entry = e.slug '
+          'AND LOWER(l.format) IN ($placeholders))',
+        );
+        params.addAll(formats.map((f) => f.toLowerCase()));
       }
 
       if (retroAchievementsOnly && _hasRaColumns) {
@@ -434,6 +446,15 @@ class RomDatabaseService {
         final placeholders = regions.map((_) => '?').join(',');
         conditions.add('re.region IN ($placeholders)');
         params.addAll(regions);
+      }
+
+      if (formats != null && formats.isNotEmpty) {
+        final placeholders = formats.map((_) => '?').join(',');
+        conditions.add(
+          'EXISTS (SELECT 1 FROM links l WHERE l.entry = e.slug '
+          'AND LOWER(l.format) IN ($placeholders))',
+        );
+        params.addAll(formats.map((f) => f.toLowerCase()));
       }
 
       if (retroAchievementsOnly && _hasRaColumns) {

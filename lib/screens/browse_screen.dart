@@ -271,6 +271,7 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
     final activeFilterCount =
         searchState.selectedPlatforms.length +
         searchState.selectedRegions.length +
+        searchState.selectedFormats.length +
         (searchState.retroAchievementsOnly ? 1 : 0);
     final isLandscape =
         MediaQuery.of(context).orientation == Orientation.landscape;
@@ -329,6 +330,23 @@ class _BrowseScreenState extends ConsumerState<BrowseScreen> {
                                   .toList();
                               ref.read(searchProvider.notifier)
                                 ..setSelectedRegions(updated)
+                                ..search();
+                            },
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                      ),
+                      ...searchState.selectedFormats.map(
+                        (format) => Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Chip(
+                            label: Text(format.toUpperCase()),
+                            onDeleted: () {
+                              final updated = searchState.selectedFormats
+                                  .where((f) => f != format)
+                                  .toList();
+                              ref.read(searchProvider.notifier)
+                                ..setSelectedFormats(updated)
                                 ..search();
                             },
                             visualDensity: VisualDensity.compact,

@@ -58,6 +58,7 @@ final downloadServiceProvider = Provider<DownloadService>((ref) {
     adapters: adapters,
     torrents: torrents,
     sevenZip: sevenZip,
+    nsz: NszService(),
     debrid: debrid,
     vpn: VpnService(),
   );
@@ -294,6 +295,7 @@ final downloadProvider = StateNotifierProvider<DownloadNotifier, DownloadState>(
   final settings = ref.watch(settingsProvider);
   service.shouldExtractForPlatform =
       (platform) => settings.shouldExtractForPlatform(platform);
+  service.autoDecompressNsz = () => settings.autoDecompressNsz;
   service.requireVpnForTorrents = () => settings.torrentsRequireVpn;
   service.getLinkResolverPrefs = () => LinkResolverPrefs(
         torrentsDisabled: settings.torrentsDisabled,

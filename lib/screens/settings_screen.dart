@@ -114,6 +114,21 @@ class SettingsScreen extends ConsumerWidget {
                   },
                 ),
 
+                SwitchListTile(
+                  secondary: const Icon(Icons.compress),
+                  title: const Text('Decompress NSZ to NSP'),
+                  subtitle: const Text(
+                    'After a download, turn .nsz into a plain .nsp an emulator '
+                    'can boot (on-device, multithreaded)',
+                  ),
+                  value: settings.autoDecompressNsz,
+                  onChanged: (value) {
+                    ref
+                        .read(settingsProvider.notifier)
+                        .setAutoDecompressNsz(value);
+                  },
+                ),
+
                 const Divider(height: 32),
 
                 _SectionHeader(title: 'Debrid Service'),
@@ -382,10 +397,10 @@ class SettingsScreen extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.code),
                   title: const Text('Source Code'),
-                  subtitle: const Text('github.com/caprado/romgi'),
+                  subtitle: const Text('github.com/LabronFox/romgi-ns'),
                   trailing: const Icon(Icons.open_in_new),
                   onTap: () => launchUrl(
-                    Uri.parse('https://github.com/caprado/romgi'),
+                    Uri.parse('https://github.com/LabronFox/romgi-ns'),
                     mode: LaunchMode.externalApplication,
                   ),
                 ),

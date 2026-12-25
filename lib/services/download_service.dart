@@ -15,6 +15,7 @@ import 'debrid_service.dart';
 import 'host_adapter.dart';
 import 'link_resolver.dart';
 import 'notification_service.dart';
+import 'nsz_service.dart';
 import 'playlist_writer.dart';
 import 'rom_database_service.dart';
 import 'seven_zip_service.dart';
@@ -52,6 +53,7 @@ class DownloadService {
   final HostAdapterRegistry _adapters;
   final TorrentService _torrents;
   final SevenZipService _sevenZip;
+  final NszService? _nsz;
   final DebridService? _debrid;
   final VpnService? _vpn;
   StreamSubscription<bool>? _vpnSub;
@@ -59,6 +61,8 @@ class DownloadService {
   final Set<String> _vpnPausedIds = {};
   late final PlaylistWriter _playlistWriter;
   bool Function(String platform) shouldExtractForPlatform = (_) => true;
+  /// Decompress a downloaded .nsz into .nsp on the device (settings toggle).
+  bool Function() autoDecompressNsz = () => false;
   final Dio _dio;
   Dio? _nativeDio;
   final _uuid = const Uuid();
@@ -106,6 +110,7 @@ class DownloadService {
     required HostAdapterRegistry adapters,
     required TorrentService torrents,
     required SevenZipService sevenZip,
+    NszService? nsz,
     DebridService? debrid,
     VpnService? vpn,
     Dio? dio,
@@ -116,6 +121,7 @@ class DownloadService {
         _adapters = adapters,
         _torrents = torrents,
         _sevenZip = sevenZip,
+        _nsz = nsz,
         _debrid = debrid,
         _vpn = vpn,
         _dio = dio ?? Dio() {
@@ -946,8 +952,49 @@ class DownloadService {
     return (task: resolved, failure: null);
   }
 
+  /// Decompress a downloaded .nsz into .nsp on the device when the user has
+  /// that enabled. Returns the path of the file to keep: the new .nsp on
+  /// success, the untouched .nsz when conversion is off or fails.
+  Future<String> _maybeDecompressNsz(DownloadTask task, String path) async {
+    if (!path.toLowerCase().endsWith('.nsz')) return path;
+    final nsz = _nsz;
+    if (nsz == null || !autoDecompressNsz()) return path;
+    if (!await nsz.isAvailable()) return path;
+    final outPath = '${path.substring(0, path.length - 4)}.nsp';
+    // Torrent finishes reach this after the task left the active map, so
+    // only write back into it when it is still tracked there.
+    final tracked = _activeTasks.containsKey(task.id);
+    var current = (_activeTasks[task.id] ?? task).copyWith(
+      status: DownloadStatus.extracting,
+      progress: 0.0,
+    );
+    if (tracked) _activeTasks[task.id] = current;
+    _downloadController.add(current);
+    final sub = nsz.progress.listen((pct) {
+      current = current.copyWith(progress: (pct / 100).clamp(0.0, 1.0));
+      if (tracked) _activeTasks[task.id] = current;
+      _downloadController.add(current);
+    });
+    try {
+      await nsz.decompress(path, outPath);
+      await File(path).delete();
+      return outPath;
+    } catch (_) {
+      // Conversion failed: keep the original .nsz so nothing is lost.
+      try {
+        final part = File('$outPath.part');
+        if (await part.exists()) await part.delete();
+      } catch (_) {}
+      return path;
+    } finally {
+      await sub.cancel();
+    }
+  }
+
   Future<void> _completeHttpDownload(DownloadTask task, String downloadPath) async {
     var updatedTask = _activeTasks[task.id] ?? task;
+    String finalPath = downloadPath;
+    String? failure;
     if (_shouldExtract(task.link.filename, task.platform)) {
       updatedTask = updatedTask.copyWith(status: DownloadStatus.extracting);
       _activeTasks[task.id] = updatedTask;
@@ -956,27 +1003,25 @@ class DownloadService {
       await _updateNotifications();
 
       try {
-        final extractedPath = await _extractArchive(downloadPath, task.platform);
+        finalPath = await _extractArchive(downloadPath, task.platform);
         await File(downloadPath).delete();
-        updatedTask = updatedTask.copyWith(
-          status: DownloadStatus.completed,
-          progress: 1.0,
-          filePath: extractedPath,
-          completedAt: DateTime.now(),
-        );
       } catch (_) {
         // Keep the archive so a retry can re-extract without re-downloading.
-        updatedTask = updatedTask.copyWith(
-          status: DownloadStatus.failed,
-          error: 'Extraction failed — the archive may be corrupt',
-        );
+        failure = 'Extraction failed — the archive may be corrupt';
       }
-    } else {
+    }
+    if (failure == null) {
+      finalPath = await _maybeDecompressNsz(updatedTask, finalPath);
       updatedTask = updatedTask.copyWith(
         status: DownloadStatus.completed,
         progress: 1.0,
-        filePath: downloadPath,
+        filePath: finalPath,
         completedAt: DateTime.now(),
+      );
+    } else {
+      updatedTask = updatedTask.copyWith(
+        status: DownloadStatus.failed,
+        error: failure,
       );
     }
     _debridRelinkAttempts.remove(task.id);
@@ -1272,6 +1317,8 @@ class DownloadService {
         return;
       }
     }
+
+    finalPath = await _maybeDecompressNsz(task, finalPath);
 
     final completed = task.copyWith(
       status: DownloadStatus.completed,

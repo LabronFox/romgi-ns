@@ -13,6 +13,12 @@ Fork changes over upstream:
 - Torrent links without a file index (one-game-per-magnet catalogs) now work: the
   native runtime picks the **largest file** once metadata arrives instead of refusing
   the download (`-1` sentinel in `fileIndices`).
+- **Auto-decompress NSZ → NSP** on the device: a stripped aarch64 build of the Rust
+  `nsz-rs` decompressor (streaming zstd, multi-threaded) ships as `libnszdec.so` and
+  runs right after a download/extraction lands on an `.nsz`, leaving a plain `.nsp`
+  an emulator can boot (toggle in Settings, on by default, 0 MB of Python).
+- **Format filter** in the filter sheet: NSP / XCI (runs as-is), NSZ (compressed),
+  NRO (homebrew).
 - Separate application id (`com.labronfox.romgiswitch`) so it installs next to upstream romgi.
 
 Catalog URL: `https://raw.githubusercontent.com/LabronFox/romgi-ns/main/db`

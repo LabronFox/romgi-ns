@@ -15,6 +15,7 @@ class SettingsState {
   final bool torrentsRequireVpn;
   final bool autoExtractDisabled;
   final Set<String> extractDisabledPlatforms;
+  final bool autoDecompressNsz;
   final bool debridEnabled;
   final String debridProviderId;
   final bool metadataEnabled;
@@ -31,6 +32,7 @@ class SettingsState {
     this.torrentsRequireVpn = false,
     this.autoExtractDisabled = false,
     this.extractDisabledPlatforms = const {},
+    this.autoDecompressNsz = true,
     this.debridEnabled = false,
     this.debridProviderId = 'torbox',
     this.metadataEnabled = true,
@@ -54,6 +56,7 @@ class SettingsState {
     bool? torrentsRequireVpn,
     bool? autoExtractDisabled,
     Set<String>? extractDisabledPlatforms,
+    bool? autoDecompressNsz,
     bool? debridEnabled,
     String? debridProviderId,
     bool? metadataEnabled,
@@ -74,6 +77,7 @@ class SettingsState {
       autoExtractDisabled: autoExtractDisabled ?? this.autoExtractDisabled,
       extractDisabledPlatforms:
           extractDisabledPlatforms ?? this.extractDisabledPlatforms,
+      autoDecompressNsz: autoDecompressNsz ?? this.autoDecompressNsz,
       debridEnabled: debridEnabled ?? this.debridEnabled,
       debridProviderId: debridProviderId ?? this.debridProviderId,
       metadataEnabled: metadataEnabled ?? this.metadataEnabled,
@@ -109,6 +113,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
   static const String _keyAutoExtractDisabled = 'auto_extract_disabled';
   static const String _keyExtractDisabledPlatforms =
       'extract_disabled_platform_';
+  static const String _keyAutoDecompressNsz = 'auto_decompress_nsz';
   static const String _keyDebridEnabled = 'debrid_enabled';
   static const String _keyDebridProviderId = 'debrid_provider_id';
   static const String _keyMetadataEnabled = 'metadata_enabled';
@@ -140,6 +145,8 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     final torrentsRequireVpn = prefs.getBool(_keyTorrentsRequireVpn) ?? false;
     final autoExtractDisabled =
         prefs.getBool(_keyAutoExtractDisabled) ?? false;
+    final autoDecompressNsz =
+        prefs.getBool(_keyAutoDecompressNsz) ?? true;
     final debridEnabled = prefs.getBool(_keyDebridEnabled) ?? false;
     final debridProviderId =
         prefs.getString(_keyDebridProviderId) ?? 'torbox';
@@ -170,6 +177,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
       torrentsRequireVpn: torrentsRequireVpn,
       autoExtractDisabled: autoExtractDisabled,
       extractDisabledPlatforms: extractDisabledPlatforms,
+      autoDecompressNsz: autoDecompressNsz,
       debridEnabled: debridEnabled,
       debridProviderId: debridProviderId,
       metadataEnabled: metadataEnabled,
@@ -244,6 +252,12 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     state = state.copyWith(autoExtractDisabled: value);
   }
 
+  Future<void> setAutoDecompressNsz(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyAutoDecompressNsz, value);
+    state = state.copyWith(autoDecompressNsz: value);
+  }
+
   Future<void> setTorrentsDisabled(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_keyTorrentsDisabled, value);
@@ -291,6 +305,7 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
     await prefs.remove(_keyTorrentsDisabled);
     await prefs.remove(_keyTorrentsRequireVpn);
     await prefs.remove(_keyAutoExtractDisabled);
+    await prefs.remove(_keyAutoDecompressNsz);
     await prefs.remove(_keyDebridEnabled);
     await prefs.remove(_keyDebridProviderId);
     await prefs.remove(_keyMetadataEnabled);

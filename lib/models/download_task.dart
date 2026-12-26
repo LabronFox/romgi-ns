@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'download_link.dart';
 
 enum DownloadStatus {
@@ -151,6 +153,9 @@ class DownloadTask {
       'link_torrent_infohash': link.torrentInfohash,
       'link_torrent_file_index': link.torrentFileIndex,
       'link_torrent_file_path': link.torrentFilePath,
+      'link_torrent_file_indices': link.torrentFileIndices == null
+          ? null
+          : jsonEncode(link.torrentFileIndices),
       'link_debrid_resolved': link.debridResolved ? 1 : 0,
       'status': status.index,
       'progress': progress,
@@ -192,6 +197,8 @@ class DownloadTask {
         torrentInfohash: map['link_torrent_infohash'] as String?,
         torrentFileIndex: map['link_torrent_file_index'] as int?,
         torrentFilePath: map['link_torrent_file_path'] as String?,
+        torrentFileIndices:
+            _decodeTorrentFileIndices(map['link_torrent_file_indices'] as String?),
         debridResolved: (map['link_debrid_resolved'] as int? ?? 0) != 0,
       ),
       status: DownloadStatus.values[map['status'] as int],
@@ -261,4 +268,16 @@ class DownloadTask {
       return '${mbps.toStringAsFixed(1)} MB/s';
     }
   }
+}
+
+/// Decodes the JSON list stored in `link_torrent_file_indices`.
+List<int>? _decodeTorrentFileIndices(String? raw) {
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is List) {
+      return decoded.whereType<int>().toList(growable: false);
+    }
+  } catch (_) {}
+  return null;
 }

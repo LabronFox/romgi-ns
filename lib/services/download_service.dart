@@ -1079,6 +1079,15 @@ class DownloadService {
     // same index locally for byte accounting.
     var fileIndex = storedIndex ?? -1;
 
+    // Switch packs ship base + update + DLC inside one torrent: the file
+    // picker stores every selected file index on the link. Null/empty keeps
+    // the legacy single-file behaviour (stored index or largest file).
+    final selectedIndices = task.link.torrentFileIndices;
+    final multiSelection =
+        selectedIndices != null && selectedIndices.isNotEmpty
+            ? List<int>.from(selectedIndices)
+            : null;
+
     // If the destination file (or its extracted form) already exists
     // (e.g. previous session completed but the task was re-queued after
     // a hot restart), skip the torrent and go straight to completion.
@@ -1088,7 +1097,7 @@ class DownloadService {
     var existingPath = destPath;
     var alreadyComplete = false;
 
-    if (await destFile.exists()) {
+    if (multiSelection == null && await destFile.exists()) {
       final fileSize = await destFile.length();
       if (fileSize > 0 && (task.link.size == 0 || fileSize == task.link.size)) {
         alreadyComplete = true;
@@ -1097,7 +1106,9 @@ class DownloadService {
 
     // Also check for an already-extracted file (archive was deleted after
     // extraction in a previous session).
-    if (!alreadyComplete && _shouldExtract(task.link.filename, task.platform)) {
+    if (multiSelection == null &&
+        !alreadyComplete &&
+        _shouldExtract(task.link.filename, task.platform)) {
       final platformDir = await _storage.getPlatformDirectory(task.platform);
       final baseName = task.link.filename
           .replaceAll(RegExp(r'\.(zip|7z)$', caseSensitive: false), '');
@@ -1183,13 +1194,13 @@ class DownloadService {
         }
         await _torrents.addTorrent(
           torrentBytes: torrentBytes,
-          fileIndices: [fileIndex],
+          fileIndices: multiSelection ?? [fileIndex],
         );
       } else {
         final magnet = await magnetForInfohash(_romDb, infohash);
         await _torrents.addTorrent(
           magnet: magnet,
-          fileIndices: [fileIndex],
+          fileIndices: multiSelection ?? [fileIndex],
         );
       }
     } catch (e) {
@@ -1211,6 +1222,65 @@ class DownloadService {
       // Ignore ticks after we've started finishing this task.
       if (!_activeTasks.containsKey(task.id)) return;
 
+      if (multiSelection != null) {
+        // One task, several torrent files (Switch base + update + DLC):
+        // progress is the sum of the selected files.
+        var haveAll = p.files.isNotEmpty;
+        var allDone = haveAll;
+        var total = 0;
+        var done = 0;
+        final files = <TorrentFile>[];
+        for (final idx in multiSelection) {
+          if (idx < 0 || idx >= p.files.length) {
+            haveAll = false;
+            allDone = false;
+            continue;
+          }
+          final f = p.files[idx];
+          files.add(f);
+          total += f.length;
+          done += f.bytesDownloaded;
+          if (!(f.length > 0 && f.bytesDownloaded >= f.length)) allDone = false;
+        }
+        if (!haveAll) {
+          files.clear();
+          total = 0;
+          done = 0;
+          allDone = false;
+        }
+        current = current.copyWith(
+          downloadedBytes: done,
+          totalBytes: total,
+          progress: total > 0 ? (done / total).clamp(0.0, 1.0) : 0.0,
+          bytesPerSecond: allDone ? 0 : p.downloadRate,
+          peers: p.peers,
+          seeds: p.seeds,
+          fetchingMetadata: !haveAll,
+        );
+        _activeTasks[task.id] = current;
+        _downloadController.add(current);
+
+        final now = DateTime.now();
+        final last = _lastDbUpdate[task.id];
+        if (last == null ||
+            now.difference(last) >= const Duration(milliseconds: 500)) {
+          _lastDbUpdate[task.id] = now;
+          await _db.updateDownload(current);
+          await _updateNotifications();
+        }
+
+        if (allDone) {
+          _activeTasks.remove(task.id);
+          var primary = files.first;
+          for (final f in files) {
+            if (f.length > primary.length) primary = f;
+          }
+          final extras =
+              files.where((f) => f.index != primary.index).toList();
+          await _finishTorrentTask(task, primary, extraFiles: extras);
+        }
+        return;
+      }
       // Until metadata arrives, p.files is empty. We still want the UI
       // to show "Fetching metadata", peer/seed counts, and the wire
       // download rate so the user sees the torrent is alive.
@@ -1263,7 +1333,8 @@ class DownloadService {
     });
   }
 
-  Future<void> _finishTorrentTask(DownloadTask task, TorrentFile file) async {
+  Future<void> _finishTorrentTask(DownloadTask task, TorrentFile file,
+      {List<TorrentFile> extraFiles = const []}) async {
     final torrentSavePath = await _torrentSavePath();
     if (torrentSavePath == null) return;
     final source = File(p.join(torrentSavePath, file.path));
@@ -1327,12 +1398,35 @@ class DownloadService {
 
     finalPath = await _maybeDecompressNsz(task, finalPath);
 
+    // Additional files of a multi-file Switch pack (update, DLC) keep their
+    // own torrent file names in the same platform folder.
+    var extraBytes = 0;
+    for (final extra in extraFiles) {
+      extraBytes += extra.length;
+      final extraSource = File(p.join(torrentSavePath, extra.path));
+      if (!await extraSource.exists()) continue;
+      final extraDest = await _storage.getDownloadPath(
+          task.platform, p.basename(extra.path));
+      try {
+        final target = File(extraDest);
+        if (await target.exists()) await target.delete();
+        await extraSource.copy(extraDest);
+      } catch (_) {
+        // Best-effort: the extra stays in the torrent dir for a retry.
+        continue;
+      }
+      await _maybeDecompressNsz(task, extraDest);
+      try {
+        if (await extraSource.exists()) await extraSource.delete();
+      } catch (_) {}
+    }
+
     final completed = task.copyWith(
       status: DownloadStatus.completed,
       progress: 1.0,
       decompressing: false,
-      downloadedBytes: file.length,
-      totalBytes: file.length,
+      downloadedBytes: file.length + extraBytes,
+      totalBytes: file.length + extraBytes,
       filePath: finalPath,
       completedAt: DateTime.now(),
     );

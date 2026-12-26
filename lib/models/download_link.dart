@@ -14,6 +14,11 @@ class DownloadLink {
   final int? torrentFileIndex;
   final String? torrentFilePath;
 
+  /// Every file of the torrent this download should fetch (Switch packs
+  /// carry base + update + DLC in one torrent). Null keeps the single-file
+  /// behaviour of [torrentFileIndex] (or the largest file when that is null).
+  final List<int>? torrentFileIndices;
+
   /// Debrid-resolved CDN link; torrent fields are kept so an expired URL
   /// can be re-resolved.
   final bool debridResolved;
@@ -33,6 +38,7 @@ class DownloadLink {
     this.torrentInfohash,
     this.torrentFileIndex,
     this.torrentFilePath,
+    this.torrentFileIndices,
     this.debridResolved = false,
   });
 
@@ -50,6 +56,7 @@ class DownloadLink {
     String? sourceUrl,
     String? sourceId,
     bool? requiresAuth,
+    List<int>? torrentFileIndices,
     bool? debridResolved,
   }) {
     return DownloadLink(
@@ -67,6 +74,7 @@ class DownloadLink {
       torrentInfohash: torrentInfohash,
       torrentFileIndex: torrentFileIndex,
       torrentFilePath: torrentFilePath,
+      torrentFileIndices: torrentFileIndices ?? this.torrentFileIndices,
       debridResolved: debridResolved ?? this.debridResolved,
     );
   }
@@ -87,6 +95,9 @@ class DownloadLink {
       torrentInfohash: json['torrent_infohash'] as String?,
       torrentFileIndex: json['torrent_file_index'] as int?,
       torrentFilePath: json['torrent_file_path'] as String?,
+      torrentFileIndices: (json['torrent_file_indices'] as List<dynamic>?)
+          ?.whereType<int>()
+          .toList(growable: false),
       debridResolved: (json['debrid_resolved'] as int? ?? 0) != 0,
     );
   }
@@ -107,6 +118,7 @@ class DownloadLink {
       if (torrentInfohash != null) 'torrent_infohash': torrentInfohash,
       if (torrentFileIndex != null) 'torrent_file_index': torrentFileIndex,
       if (torrentFilePath != null) 'torrent_file_path': torrentFilePath,
+      if (torrentFileIndices != null) 'torrent_file_indices': torrentFileIndices,
       if (debridResolved) 'debrid_resolved': 1,
     };
   }

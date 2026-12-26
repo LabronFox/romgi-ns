@@ -6,6 +6,8 @@ import '../models/models.dart';
 import '../providers/providers.dart';
 import '../services/download_service.dart';
 import '../services/link_resolver.dart';
+import '../services/torrent_magnet.dart';
+import '../torrent/torrent_api.g.dart' show TorrentFile;
 import '../utils/utils.dart';
 import '../widgets/widgets.dart';
 import 'internet_archive_login_screen.dart';
@@ -1052,10 +1054,229 @@ class _DownloadLinkCard extends ConsumerWidget {
     // Proceed with download
     if (!context.mounted) return;
 
+    // Switch packs ship base + update + DLC inside one torrent. Read the
+    // file list first so the user can choose what goes in.
+    if (link.isTorrent &&
+        entry.platform == 'switch' &&
+        link.torrentFileIndex == null) {
+      final picked = await _pickTorrentFiles(context, ref);
+      if (!context.mounted || picked == null) return;
+      await _addToDownloadQueue(
+        context,
+        ref,
+        linkOverride: link.copyWith(torrentFileIndices: picked),
+        probedTorrent: true,
+      );
+      return;
+    }
+
     _addToDownloadQueue(context, ref);
   }
 
-  Future<void> _addToDownloadQueue(BuildContext context, WidgetRef ref) async {
+  /// Reads the torrent's file list and lets the user pick what to download
+  /// (Switch packs bundle base + update + DLC in one torrent). Returns the
+  /// selected indices, or null when cancelled / the list could not be read.
+  /// On cancel the metadata-only probe torrent is removed again.
+  Future<List<int>?> _pickTorrentFiles(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final infohash = link.torrentInfohash;
+    if (infohash == null) return null;
+
+    final torrents = ref.read(torrentServiceProvider);
+    final romDb = ref.read(romDatabaseProvider);
+    final magnet = await magnetForInfohash(romDb, infohash);
+    if (!context.mounted) return null;
+
+    var dialogOpen = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          children: [
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            SizedBox(width: 16),
+            Expanded(child: Text('Reading the torrent\'s files...')),
+          ],
+        ),
+      ),
+    ).whenComplete(() => dialogOpen = false);
+
+    List<TorrentFile>? files;
+    try {
+      await torrents.start(seedingEnabled: false);
+      // -2 = metadata only: fetch the file list, download nothing yet.
+      await torrents.addTorrent(magnet: magnet, fileIndices: const [-2]);
+      files = await torrents.progressStream
+          .where((p) => p.infohash == infohash && p.files.isNotEmpty)
+          .map((p) => p.files)
+          .first
+          .timeout(const Duration(seconds: 45));
+    } catch (_) {
+      files = null;
+    }
+
+    if (dialogOpen && context.mounted) {
+      Navigator.of(context, rootNavigator: true).pop();
+      dialogOpen = false;
+    }
+
+    if (files == null || files.isEmpty) {
+      try {
+        await torrents.cancel(infohash);
+      } catch (_) {}
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            const SnackBar(
+              persist: false,
+              content: Text('Could not read this torrent\'s file list'),
+            ),
+          );
+      }
+      return null;
+    }
+
+    final allFiles = files;
+    int? baseTid = _titleIdFromText(entry.romId);
+    baseTid ??= _titleIdFromText(allFiles.first.path.split('/').last);
+
+    // Defaults: base game + newest update + every DLC; extras stay off.
+    final defaults = <int>{};
+    final updates = <TorrentFile>[];
+    for (final f in allFiles) {
+      final kind = _switchFileKind(f, baseTid);
+      if (kind == 'Base' || kind == 'DLC') defaults.add(f.index);
+      if (kind == 'Update') updates.add(f);
+    }
+    if (defaults.isEmpty) {
+      var biggest = allFiles.first;
+      for (final f in allFiles) {
+        if (f.length > biggest.length) biggest = f;
+      }
+      defaults.add(biggest.index);
+    }
+    if (updates.isNotEmpty) {
+      int versionOf(TorrentFile f) {
+        final m = RegExp(r'\[v(\d+)\]').firstMatch(f.path.split('/').last);
+        return m == null ? -1 : int.tryParse(m.group(1)!) ?? -1;
+      }
+
+      var pick = updates.first;
+      for (final u in updates) {
+        final a = versionOf(u);
+        final b = versionOf(pick);
+        if (a > b || (a == b && u.length > pick.length)) pick = u;
+      }
+      defaults.add(pick.index);
+    }
+
+    if (!context.mounted) return null;
+    final selected = <int>{...defaults};
+    final result = await showDialog<List<int>>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setState) {
+            final ordered = [...allFiles]
+              ..sort((a, b) => b.length.compareTo(a.length));
+            return AlertDialog(
+              title: const Text('What to download?'),
+              content: SizedBox(
+                width: double.maxFinite,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${allFiles.length} files in this torrent. '
+                      'Base, update and DLC are ticked.',
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: [
+                          for (final f in ordered)
+                            CheckboxListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              value: selected.contains(f.index),
+                              onChanged: (v) {
+                                setState(() {
+                                  if (v == true) {
+                                    selected.add(f.index);
+                                  } else {
+                                    selected.remove(f.index);
+                                  }
+                                });
+                              },
+                              title: Text(
+                                f.path.split('/').last,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                              subtitle: Text(
+                                '${_switchFileKind(f, baseTid)} · '
+                                '${_formatBytesShort(f.length)}',
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: selected.isEmpty
+                      ? null
+                      : () => Navigator.of(ctx)
+                          .pop(selected.toList()..sort()),
+                  child: Text(
+                    selected.isEmpty
+                        ? 'Download'
+                        : 'Download ${selected.length} files',
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (result == null || result.isEmpty) {
+      // Cancelled: remove the metadata-only probe again.
+      try {
+        await torrents.cancel(infohash);
+      } catch (_) {}
+      return null;
+    }
+    return result;
+  }
+
+  Future<void> _addToDownloadQueue(
+    BuildContext context,
+    WidgetRef ref, {
+    DownloadLink? linkOverride,
+    bool probedTorrent = false,
+  }) async {
+    final useLink = linkOverride ?? link;
     final (result, existingTask) = await ref
         .read(downloadProvider.notifier)
         .addDownload(
@@ -1063,8 +1284,19 @@ class _DownloadLinkCard extends ConsumerWidget {
           title: entry.title,
           platform: entry.platform,
           boxartUrl: entry.boxartUrl,
-          link: link,
+          link: useLink,
         );
+
+    // The picker already added the torrent (metadata only) to the runtime;
+    // drop it again when the game is already known to the queue.
+    if (probedTorrent && result == AddDownloadResult.duplicate) {
+      final infohash = useLink.torrentInfohash;
+      if (infohash != null) {
+        try {
+          await ref.read(torrentServiceProvider).cancel(infohash);
+        } catch (_) {}
+      }
+    }
 
     if (!context.mounted) return;
 
@@ -1118,4 +1350,34 @@ class _DownloadLinkCard extends ConsumerWidget {
       );
     }
   }
+}
+
+
+/// Reads a Switch title id from a file name (`[01006F8002326000]`).
+int? _titleIdFromText(String? text) {
+  if (text == null) return null;
+  final m = RegExp(r'[0-9A-Fa-f]{16}').firstMatch(text);
+  if (m == null) return null;
+  return int.tryParse(m.group(0)!, radix: 16);
+}
+
+/// Classifies one torrent file of a Switch pack relative to the base title.
+String _switchFileKind(TorrentFile file, int? baseTid) {
+  final tid = _titleIdFromText(file.path.split('/').last);
+  if (tid == null || baseTid == null) return 'File';
+  if (tid == baseTid) return 'Base';
+  if (tid == (baseTid | 0x800)) return 'Update';
+  if ((tid >> 12) == (baseTid >> 12) + 1) return 'DLC';
+  return 'Other';
+}
+
+String _formatBytesShort(int bytes) {
+  if (bytes >= 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+  if (bytes >= 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(0)} MB';
+  }
+  if (bytes >= 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  return '$bytes B';
 }

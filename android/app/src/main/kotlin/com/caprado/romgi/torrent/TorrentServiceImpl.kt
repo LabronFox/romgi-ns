@@ -418,6 +418,14 @@ class TorrentServiceImpl(
             for (i in 0 until n) handle.filePriority(i, Priority.DEFAULT)
             return
         }
+        // -2 = metadata only: fetch the torrent's file list and download
+        // nothing yet. The UI shows the files, then calls addTorrent again
+        // with the chosen indices (the handle already exists, metadata is
+        // present, so the second call applies them immediately).
+        if (requestedIndices.size == 1 && requestedIndices[0] == -2L) {
+            for (i in 0 until n) handle.filePriority(i, Priority.IGNORE)
+            return
+        }
         // -1 = auto: the catalog carries no file index for this torrent
         // (e.g. one magnet per game). Pick the largest file once metadata
         // is available; the Dart listener applies the same rule.

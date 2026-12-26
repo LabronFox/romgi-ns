@@ -6,7 +6,7 @@ import '../models/models.dart';
 class DatabaseService {
   static Database? _database;
   static const String _dbName = 'romgi.db';
-  static const int _dbVersion = 9;
+  static const int _dbVersion = 10;
 
   Future<Database> get database async {
     _database ??= await _initDatabase();
@@ -124,6 +124,14 @@ class DatabaseService {
         'ALTER TABLE downloads ADD COLUMN needs_p2p_approval INTEGER NOT NULL DEFAULT 0',
       );
     }
+
+    if (oldVersion < 10) {
+      // JSON list of torrent file indices for multi-file Switch downloads
+      // (base + update + DLC in one torrent). NULL = single-file behaviour.
+      await db.execute(
+        'ALTER TABLE downloads ADD COLUMN link_torrent_file_indices TEXT',
+      );
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -148,6 +156,7 @@ class DatabaseService {
         link_torrent_infohash TEXT,
         link_torrent_file_index INTEGER,
         link_torrent_file_path TEXT,
+        link_torrent_file_indices TEXT,
         link_debrid_resolved INTEGER NOT NULL DEFAULT 0,
         status INTEGER NOT NULL DEFAULT 0,
         progress REAL NOT NULL DEFAULT 0.0,

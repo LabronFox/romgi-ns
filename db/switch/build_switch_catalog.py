@@ -396,7 +396,15 @@ def build():
 
     print(f'inserted entries={entries} links={links} torrents={len(seen_infohash)}')
 
-    # 3b) Metacritic + RAWG scores for the new Best-of tab
+    # 3b) fill empty boxart_url from libretro-thumbnails
+    try:
+        from enrich_covers import enrich as enrich_covers
+        n_covers = enrich_covers(con)
+        print(f'covers: {n_covers} filled')
+    except Exception as e:  # noqa: BLE001
+        print(f'covers: skipped ({e})')
+
+    # 3c) Metacritic + RAWG scores for the new Best-of tab
     n_scores = build_scores(con)
 
     cur.execute(
@@ -429,7 +437,7 @@ def build():
     os.replace(gz_path, os.path.join(OUT, 'romdb.db.gz'))
 
     ver = {
-        'version': datetime.now(timezone.utc).strftime('%Y%m%d') + '-switch2',
+        'version': datetime.now(timezone.utc).strftime('%Y%m%d') + '-switch3',
         'generated_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
         'schema_version': 5,
         'min_app_version': base_ver.get('min_app_version', '1.2.0'),

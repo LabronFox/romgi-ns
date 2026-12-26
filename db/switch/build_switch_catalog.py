@@ -7,7 +7,9 @@ Takes the upstream romgi romdb.db, adds:
   - one entry + torrent-backed link per catalog item (7k+ rutracker magnets)
 and writes out/romdb.db, out/romdb.db.gz, out/version.json.
 """
+import csv
 import gzip
+import html
 import json
 import os
 import re
@@ -30,6 +32,11 @@ WORK_DB = os.path.join(OUT, 'romdb.db')
 UPSTREAM_DB_URL = 'https://raw.githubusercontent.com/caprado/romgi/main/db/romdb.db.gz'
 UPSTREAM_VERSION_URL = 'https://raw.githubusercontent.com/caprado/romgi/main/db/version.json'
 CATALOG_URL = 'https://raw.githubusercontent.com/Langegen/switch-game-collection/main/EN_catalog.json'
+# Metacritic top lists (scrape_metacritic.py) + optional RAWG genres/ratings.
+SCORES_JSON = os.path.join(HERE, 'metacritic_top.json')
+RAWG_CSV = os.path.join(HERE, 'game_info.csv')
+RAWG_URL = ('https://raw.githubusercontent.com/trung-hn/video-game-encyclopedia/'
+            'master/data/game_info.csv')
 
 PLATFORM_ID = 'switch'
 SOURCE_ID = 'langegen'
@@ -51,6 +58,123 @@ def fetch(url, dest, gz_in=False):
         os.remove(tmp)
     else:
         os.replace(tmp, dest)
+
+
+def _strip_brackets(text):
+    out = []
+    depth = 0
+    for ch in text:
+        if ch in '([{':
+            depth += 1
+        elif ch in ')]}':
+            if depth > 0:
+                depth -= 1
+        elif depth == 0:
+            out.append(ch)
+        else:
+            out.append(' ')
+    return ''.join(out)
+
+
+def norm_title(title):
+    """Normalised key used to line catalog titles up with score sources."""
+    s = html.unescape(title or '')
+    s = _strip_brackets(s)
+    s = s.replace('™', ' ').replace('®', ' ').replace('©', ' ')
+    s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode()
+    s = s.lower().replace('&', ' and ')
+    s = re.sub(r'[^a-z0-9]+', ' ', s)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def _load_rawg():
+    """norm title -> (genres, rating, playtime) from the RAWG game_info.csv."""
+    if not os.path.exists(RAWG_CSV):
+        try:
+            fetch(RAWG_URL, RAWG_CSV)
+        except Exception as e:  # noqa: BLE001
+            print(f'scores: RAWG enrichment skipped ({e})')
+            return {}
+    out = {}
+    with open(RAWG_CSV, newline='', encoding='utf-8', errors='ignore') as f:
+        for row in csv.DictReader(f):
+            k = norm_title(row.get('name') or '')
+            if not k:
+                continue
+            try:
+                rc = float(row.get('ratings_count') or 0)
+            except ValueError:
+                rc = 0.0
+            prev = out.get(k)
+            if prev is not None and prev[0] >= rc:
+                continue
+            genres = ' '.join((row.get('genres') or '').split()) or None
+            if genres:
+                genres = ','.join(x.strip() for x in genres.split('||') if x.strip())
+            try:
+                rating = float(row.get('rating') or 0) or None
+                playtime = int(float(row.get('playtime') or 0)) or None
+            except ValueError:
+                rating = playtime = None
+            out[k] = (rc, genres, rating, playtime)
+    return {k: v[1:] for k, v in out.items()}
+
+
+def build_scores(con):
+    """Metacritic + RAWG scores table: scores(slug, metacritic, user_rating,
+    playtime, genres, released)."""
+    cur = con.cursor()
+    cur.execute('DROP TABLE IF EXISTS scores')
+    cur.execute(
+        'CREATE TABLE scores (slug TEXT PRIMARY KEY, metacritic INTEGER, '
+        'user_rating REAL, playtime INTEGER, genres TEXT, released TEXT)'
+    )
+    if not os.path.exists(SCORES_JSON):
+        print('scores: metacritic_top.json missing - scores table left empty')
+        return 0
+    mc = json.load(open(SCORES_JSON, encoding='utf-8'))
+    rawg = _load_rawg()
+    inserts = []
+    for plat, games in mc.items():
+        by_norm = {}
+        for g in games:
+            k = norm_title(g.get('title'))
+            if not k:
+                continue
+            if k not in by_norm or g.get('metascore', 0) > by_norm[k].get('metascore', 0):
+                by_norm[k] = g
+        entries = cur.execute(
+            'SELECT slug, title FROM entries WHERE platform=?', (plat,)
+        ).fetchall()
+        for slug, title in entries:
+            k = norm_title(title)
+            g = by_norm.get(k)
+            if not g:
+                continue
+            genres = None
+            playtime = None
+            rating = None
+            rg = rawg.get(k)
+            if rg:
+                genres = rg[0]
+                rating = rg[1]
+                playtime = rg[2]
+            user = g.get('user')
+            if user:
+                rating = round(float(user) / 2.0, 2)
+            released = None
+            if g.get('date'):
+                try:
+                    released = datetime.strptime(g['date'], '%b %d, %Y').strftime('%Y-%m-%d')
+                except ValueError:
+                    released = None
+            inserts.append((slug, g.get('metascore'), rating, playtime, genres, released))
+    cur.executemany(
+        'INSERT OR REPLACE INTO scores(slug, metacritic, user_rating, '
+        'playtime, genres, released) VALUES (?,?,?,?,?,?)', inserts)
+    cur.execute('CREATE INDEX idx_scores_metacritic ON scores(metacritic DESC)')
+    print(f'scores: {len(inserts)} rows')
+    return len(inserts)
 
 
 def clean_title(title):
@@ -272,6 +396,9 @@ def build():
 
     print(f'inserted entries={entries} links={links} torrents={len(seen_infohash)}')
 
+    # 3b) Metacritic + RAWG scores for the new Best-of tab
+    n_scores = build_scores(con)
+
     cur.execute(
         'INSERT OR REPLACE INTO source_health(source_id, status, last_checked, reason, entry_count, link_count) '
         'VALUES (?,?,?,?,?,?)',
@@ -302,9 +429,9 @@ def build():
     os.replace(gz_path, os.path.join(OUT, 'romdb.db.gz'))
 
     ver = {
-        'version': datetime.now(timezone.utc).strftime('%Y%m%d') + '-switch1',
+        'version': datetime.now(timezone.utc).strftime('%Y%m%d') + '-switch2',
         'generated_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-        'schema_version': 4,
+        'schema_version': 5,
         'min_app_version': base_ver.get('min_app_version', '1.2.0'),
         'size': os.path.getsize(os.path.join(OUT, 'romdb.db.gz')),
         'uncompressed_size': len(raw),
@@ -313,6 +440,7 @@ def build():
         'platforms': n_platforms,
         'sources': n_sources,
         'retroachievements': n_ra,
+        'scores': n_scores,
     }
     json.dump(ver, open(os.path.join(OUT, 'version.json'), 'w'), indent=2)
     print(json.dumps(ver, indent=2))

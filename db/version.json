@@ -1,13 +1,14 @@
 {
-  "version": "20261225-switch1",
-  "generated_at": "2026-12-25T05:22:36Z",
-  "schema_version": 4,
+  "version": "20261226-switch2",
+  "generated_at": "2026-12-26T18:10:06Z",
+  "schema_version": 5,
   "min_app_version": "1.2.0",
-  "size": 56468527,
-  "uncompressed_size": 308953088,
+  "size": 56892004,
+  "uncompressed_size": 310587392,
   "entries": 252109,
   "links": 442201,
   "platforms": 52,
   "sources": 5,
-  "retroachievements": 10028
+  "retroachievements": 10028,
+  "scores": 12772
 }

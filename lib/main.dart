@@ -92,6 +92,7 @@ class MainNavigation extends ConsumerStatefulWidget {
 class _MainNavigationState extends ConsumerState<MainNavigation> {
   final _screens = const [
     BrowseScreen(),
+    BestScreen(),
     DownloadsScreen(),
     LibraryScreen(),
     SettingsScreen(),
@@ -224,6 +225,11 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
                   label: Text('Browse'),
                 ),
                 NavigationRailDestination(
+                  icon: Icon(Icons.emoji_events_outlined),
+                  selectedIcon: Icon(Icons.emoji_events),
+                  label: Text('Best'),
+                ),
+                NavigationRailDestination(
                   icon: Icon(Icons.download_outlined),
                   selectedIcon: Icon(Icons.download),
                   label: Text('Downloads'),
@@ -260,6 +266,11 @@ class _MainNavigationState extends ConsumerState<MainNavigation> {
             icon: Icon(Icons.search),
             selectedIcon: Icon(Icons.search),
             label: 'Browse',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.emoji_events_outlined),
+            selectedIcon: Icon(Icons.emoji_events),
+            label: 'Best',
           ),
           NavigationDestination(
             icon: Icon(Icons.download_outlined),

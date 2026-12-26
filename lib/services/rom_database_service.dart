@@ -11,7 +11,7 @@ import '../models/models.dart';
 /// Catalog schema this build expects. Mirror of
 /// db/database/db_manager.py:SCHEMA_VERSION. On mismatch the local DB
 /// is wiped and re-downloaded; no live migrations.
-const int kAppExpectedSchemaVersion = 4;
+const int kAppExpectedSchemaVersion = 5;
 
 class DatabaseVersion {
   final String version;
@@ -80,6 +80,9 @@ class RomDatabaseService {
   bool get hasTorrentsTable => _hasTorrentsTable;
   bool _hasEntryGroups = false;
   bool get hasEntryGroups => _hasEntryGroups;
+  bool _hasScoresTable = false;
+  bool get hasScoresTable => _hasScoresTable;
+  bool _scoresProbed = false;
   final Dio _dio;
 
   RomDatabaseService({Dio? dio})
@@ -298,7 +301,25 @@ class RomDatabaseService {
       "SELECT name FROM sqlite_master WHERE type='table' AND name='entry_groups'",
     );
     _hasEntryGroups = groupTable.isNotEmpty;
+    // Feature-detect the scores table so an older catalog without it shows
+    // the "no scores yet" state instead of throwing on the Best of tab.
+    final scoresTable = await _database!.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='scores'",
+    );
+    _hasScoresTable = scoresTable.isNotEmpty;
+    _scoresProbed = true;
     return _database!;
+  }
+
+  /// Probe the `scores` table once. Mirrors the probe in [database] but also
+  /// works when a subclass/test supplies the database directly.
+  Future<void> _ensureScoresProbe(Database db) async {
+    if (_scoresProbed) return;
+    final scoresTable = await db.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='scores'",
+    );
+    _hasScoresTable = scoresTable.isNotEmpty;
+    _scoresProbed = true;
   }
 
   Future<void> _closeDatabase() async {
@@ -616,6 +637,132 @@ class RomDatabaseService {
       platform: group['platform'] as String? ?? '',
       members: members,
     );
+  }
+
+  /// ORDER BY shared by the Best of queries: highest Metacritic first, then
+  /// user rating with NULL treated as 0, then title for stable paging.
+  static const String scoreOrderBy =
+      'ORDER BY s.metacritic DESC, COALESCE(s.user_rating, 0) DESC, '
+      'e.title COLLATE NOCASE ASC';
+
+  /// Genre membership test. [ScoredEntry.genres] is stored comma-separated
+  /// but also accepts `||` separators; commas followed by a space are
+  /// normalised so `'Action, Adventure'` matches `genre: 'Adventure'`.
+  static const String scoreGenreCondition =
+      "',' || replace(replace(s.genres, '||', ','), ', ', ',') || ',' "
+      "LIKE '%,' || ? || ',%'";
+
+  String get _scoreSelectColumns => '''
+    e.slug, e.rom_id, e.title, e.platform, e.boxart_url
+    $_raSelectColumns,
+    s.metacritic, s.user_rating, s.playtime, s.genres, s.released''';
+
+  /// Metacritic-ranked entries joined with their scores row. Returns an
+  /// empty list when the catalog predates the `scores` table.
+  Future<List<ScoredEntry>> getBestEntries({
+    String? platform,
+    int? minScore,
+    int? maxPlaytimeHours,
+    String? genre,
+    int limit = 60,
+    int offset = 0,
+  }) async {
+    final db = await database;
+    await _ensureScoresProbe(db);
+    if (!_hasScoresTable) return [];
+
+    final conditions = <String>['s.metacritic IS NOT NULL'];
+    final params = <dynamic>[];
+
+    if (platform != null && platform.isNotEmpty) {
+      conditions.add('e.platform = ?');
+      params.add(platform);
+    }
+    if (minScore != null) {
+      conditions.add('s.metacritic >= ?');
+      params.add(minScore);
+    }
+    if (maxPlaytimeHours != null) {
+      conditions.add('s.playtime > 0 AND s.playtime <= ?');
+      params.add(maxPlaytimeHours);
+    }
+    if (genre != null && genre.trim().isNotEmpty) {
+      conditions.add(scoreGenreCondition);
+      params.add(genre.trim());
+    }
+
+    params.addAll([limit, offset]);
+    final rows = await db.rawQuery('''
+      SELECT $_scoreSelectColumns
+      FROM entries e
+      JOIN scores s ON s.slug = e.slug
+      WHERE ${conditions.join(' AND ')}
+      $scoreOrderBy
+      LIMIT ? OFFSET ?
+    ''', params);
+
+    return rows.map((row) => ScoredEntry.fromRow(row)).toList();
+  }
+
+  /// Distinct platforms that have at least one scored entry, for filter chips.
+  Future<List<String>> getScorePlatforms() async {
+    final db = await database;
+    await _ensureScoresProbe(db);
+    if (!_hasScoresTable) return [];
+
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT e.platform AS platform
+      FROM scores s
+      JOIN entries e ON e.slug = s.slug
+      WHERE s.metacritic IS NOT NULL
+      ORDER BY e.platform COLLATE NOCASE ASC
+    ''');
+    return rows
+        .map((row) => row['platform'])
+        .whereType<String>()
+        .toList();
+  }
+
+  /// Distinct genre tokens across scored entries, sorted case-insensitively.
+  /// Accepts both comma- and `||`-separated genre strings.
+  Future<List<String>> getScoreGenres() async {
+    final db = await database;
+    await _ensureScoresProbe(db);
+    if (!_hasScoresTable) return [];
+
+    final rows = await db.rawQuery(
+      "SELECT genres FROM scores WHERE genres IS NOT NULL AND genres <> ''",
+    );
+    final tokens = <String>{};
+    for (final row in rows) {
+      final raw = row['genres'] as String?;
+      if (raw == null) continue;
+      for (final token in raw.split(RegExp(r',|\|\|'))) {
+        final trimmed = token.trim();
+        if (trimmed.isNotEmpty) tokens.add(trimmed);
+      }
+    }
+    final genres = tokens.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return genres;
+  }
+
+  /// Score row for [slug], or null when the catalog has no scores table or
+  /// the slug has no scores row.
+  Future<ScoredEntry?> getScoreForSlug(String slug) async {
+    final db = await database;
+    await _ensureScoresProbe(db);
+    if (!_hasScoresTable) return null;
+
+    final rows = await db.rawQuery('''
+      SELECT $_scoreSelectColumns
+      FROM entries e
+      JOIN scores s ON s.slug = e.slug
+      WHERE e.slug = ?
+      LIMIT 1
+    ''', [slug]);
+    if (rows.isEmpty) return null;
+    return ScoredEntry.fromRow(rows.first);
   }
 
   Future<RomEntry?> getRandomEntry({String? platformId}) async {

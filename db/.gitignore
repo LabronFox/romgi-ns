@@ -8,3 +8,9 @@ __pycache__/
 *_creds.json
 scrapers/
 static/
+switch/metacritic_top.json
+switch/game_info.csv
+switch/out/
+switch/base_romdb.db
+switch/base_version.json
+switch/EN_catalog.json

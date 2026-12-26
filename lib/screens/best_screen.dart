@@ -36,6 +36,9 @@ class _BestScreenState extends ConsumerState<BestScreen> {
   List<String> _platforms = const [];
   final List<ScoredEntry> _entries = [];
   int _requestId = 0;
+  // Collapse catalog variants of one game (Beta, Rev 1, GameCube, ...).
+  final Set<String> _seenKeys = {};
+  int _rawOffset = 0;
 
   bool get _hasActiveFilters =>
       _platform != null || _shortOnly || _minScore != null;
@@ -96,10 +99,19 @@ class _BestScreenState extends ConsumerState<BestScreen> {
         offset: 0,
       );
       if (!mounted || requestId != _requestId) return;
+      final fresh = <ScoredEntry>[];
+      final keys = <String>{};
+      for (final row in rows) {
+        if (keys.add(scoredTitleKey(row.entry.title))) fresh.add(row);
+      }
       setState(() {
         _entries
           ..clear()
-          ..addAll(rows);
+          ..addAll(fresh);
+        _seenKeys
+          ..clear()
+          ..addAll(keys);
+        _rawOffset = rows.length;
         _hasMore = rows.length == _pageSize;
         _loading = false;
       });
@@ -123,11 +135,16 @@ class _BestScreenState extends ConsumerState<BestScreen> {
         minScore: _minScore,
         maxPlaytimeHours: _shortOnly ? _shortMaxHours : null,
         limit: _pageSize,
-        offset: _entries.length,
+        offset: _rawOffset,
       );
       if (!mounted || requestId != _requestId) return;
+      final fresh = <ScoredEntry>[];
+      for (final row in rows) {
+        if (_seenKeys.add(scoredTitleKey(row.entry.title))) fresh.add(row);
+      }
       setState(() {
-        _entries.addAll(rows);
+        _entries.addAll(fresh);
+        _rawOffset += rows.length;
         _hasMore = rows.length == _pageSize;
         _loadingMore = false;
       });
@@ -159,7 +176,12 @@ class _BestScreenState extends ConsumerState<BestScreen> {
         );
         return;
       }
-      final pick = pool[Random().nextInt(pool.length)];
+      final unique = <ScoredEntry>[];
+      final poolKeys = <String>{};
+      for (final row in pool) {
+        if (poolKeys.add(scoredTitleKey(row.entry.title))) unique.add(row);
+      }
+      final pick = unique[Random().nextInt(unique.length)];
       _openEntry(pick.entry.slug);
     } catch (error) {
       if (!mounted) return;
@@ -625,4 +647,19 @@ class _ScoreBadge extends StatelessWidget {
       ),
     );
   }
+}
+
+
+/// Title key used to group catalog variants of the same game in the Best
+/// tab: strips bracket tags, flips No-Intro "X, The - Y" into "The X - Y",
+/// drops a leading article and compares letters/digits only.
+String scoredTitleKey(String title) {
+  var s = title.replaceAll(RegExp(r'[\[(\{][^\]\)\}]*[\]\)\}]'), ' ');
+  final m = RegExp(r'^(.*?),\s*(The|A|An)\b(.*)$', caseSensitive: false)
+      .firstMatch(s);
+  if (m != null) s = '${m.group(2)} ${m.group(1)}${m.group(3)}';
+  s = s.toLowerCase().replaceAll('&', ' and ');
+  s = s.replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+  s = s.replaceAll(RegExp(r'^(the|a|an) '), '');
+  return s.replaceAll(RegExp(r'\s+'), ' ');
 }

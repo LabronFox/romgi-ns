@@ -70,10 +70,15 @@ BRACKET_RE = re.compile(r'\s*\[[^\[\]]*\]\s*$')
 def norm(s):
     """Loose title key: punctuation/case-insensitive, region tags removed."""
     s = (s or '').replace('\u2122', ' ').replace('\u00ae', ' ').replace('\u00a9', ' ')
+    # No-Intro style "Legend of Zelda, The - ..." -> "The Legend of Zelda - ..."
+    m = re.match(r'^(.*?),\s*(The|A|An)\b(.*)$', s, flags=re.IGNORECASE)
+    if m:
+        s = f'{m.group(2)} {m.group(1)}{m.group(3)}'
     s = unicodedata.normalize('NFKD', s).encode('ascii', 'ignore').decode()
     s = s.lower().replace('&', ' and ')
     s = re.sub(r'[^a-z0-9]+', ' ', s)
-    return re.sub(r'\s+', ' ', s).strip()
+    s = re.sub(r'\s+', ' ', s).strip()
+    return re.sub(r'^(the|a|an) ', '', s)
 
 
 def strip_tags(name):

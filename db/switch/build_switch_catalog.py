@@ -437,7 +437,7 @@ def build():
     os.replace(gz_path, os.path.join(OUT, 'romdb.db.gz'))
 
     ver = {
-        'version': datetime.now(timezone.utc).strftime('%Y%m%d') + '-switch3',
+        'version': datetime.now(timezone.utc).strftime('%Y%m%d') + '-switch4',
         'generated_at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
         'schema_version': 5,
         'min_app_version': base_ver.get('min_app_version', '1.2.0'),
